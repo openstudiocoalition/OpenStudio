@@ -309,10 +309,6 @@ MODELOBJECT_ALIAS_CLASS_DEPRECATED_AT(AirTerminalSingleDuctUncontrolled, AirTerm
           return stage.parentCoil();
         }
 
-        CoilCoolingDXVector coilCoolingDXs(const openstudio::model::CoilCoolingDXCurveFitPerformance& perf) {
-          return perf.coilCoolingDXs();
-        }
-
         OptionalCoilHeatingDXMultiSpeed parentCoil(const openstudio::model::CoilHeatingDXMultiSpeedStageData& stage){
           return stage.parentCoil();
         }
@@ -327,6 +323,29 @@ MODELOBJECT_ALIAS_CLASS_DEPRECATED_AT(AirTerminalSingleDuctUncontrolled, AirTerm
       }
     }
   }
+#endif
+
+// Reimplement CoilCoolingDXCurveFitPerformance::coilCoolingDXs from ModelResources.i; see issue #5645.
+%inline {
+  namespace openstudio {
+    namespace model {
+      std::vector<openstudio::model::CoilCoolingDX> coilCoolingDXs(const openstudio::model::CoilCoolingDXCurveFitPerformance& perf) {
+        return perf.coilCoolingDXs();
+      }
+    }
+  }
+}
+
+#if defined SWIGPYTHON
+  %pythoncode %{
+    openstudiomodelresources.CoilCoolingDXCurveFitPerformance.coilCoolingDXs = lambda self: coilCoolingDXs(self)
+  %}
+#endif
+
+#if defined SWIGRUBY
+  %init %{
+    rb_eval_string("OpenStudio::Model::CoilCoolingDXCurveFitPerformance.class_eval { define_method(:coilCoolingDXs) { OpenStudio::Model::CoilCoolingDXVector.new(OpenStudio::Model.coilCoolingDXs(self)); } }");
+  %}
 #endif
 
 #if defined(SWIGCSHARP)

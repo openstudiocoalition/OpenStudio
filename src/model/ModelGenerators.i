@@ -154,10 +154,6 @@ SWIG_MODELOBJECT(PhotovoltaicPerformanceSandia, 1);
   %inline {
     namespace openstudio {
       namespace model {
-        std::vector<openstudio::model::GeneratorPhotovoltaic> getGeneratorPhotovoltaics(const openstudio::model::PlanarSurface& surface){
-          return surface.generatorPhotovoltaics();
-        }
-
         boost::optional<GeneratorPhotovoltaic> getOptionalGeneratorPhotovoltaic(const openstudio::model::SolarCollectorFlatPlatePhotovoltaicThermal& collector) {
           return collector.generatorPhotovoltaic();
         }
@@ -171,6 +167,29 @@ SWIG_MODELOBJECT(PhotovoltaicPerformanceSandia, 1);
       }
     }
   }
+#endif
+
+// Reimplement PlanarSurface::generatorPhotovoltaics from ModelGeometry.i; see issue #5645.
+%inline {
+  namespace openstudio {
+    namespace model {
+      std::vector<openstudio::model::GeneratorPhotovoltaic> getGeneratorPhotovoltaics(const openstudio::model::PlanarSurface& surface) {
+        return surface.generatorPhotovoltaics();
+      }
+    }
+  }
+}
+
+#if defined SWIGPYTHON
+  %pythoncode %{
+    openstudiomodelgeometry.PlanarSurface.generatorPhotovoltaics = lambda self: getGeneratorPhotovoltaics(self)
+  %}
+#endif
+
+#if defined SWIGRUBY
+  %init %{
+    rb_eval_string("OpenStudio::Model::PlanarSurface.class_eval { define_method(:generatorPhotovoltaics) { OpenStudio::Model::GeneratorPhotovoltaicVector.new(OpenStudio::Model.getGeneratorPhotovoltaics(self)); } }");
+  %}
 #endif
 
 #if defined(SWIGCSHARP)

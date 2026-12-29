@@ -18,8 +18,8 @@
 #if defined(SWIGCSHARP) || defined(SWIGJAVA)
 %import <model/Model.i>
 #else
-%import(module="openstudiomodel") <model/Model.hpp>
-%import(module="openstudiomodel") <model/ModelObject.hpp>
+// Resolve model vector arguments with their element definitions; see issue #5645.
+%import <model/ModelGeometry.i>
 #endif
 
 // ignore specific overload of GltfForwardTranslator::modelToGLTF to avoid dealing with std::function<void(double)>updatePercentage
@@ -27,6 +27,12 @@
 
 %{
   #include <utilities/core/Path.hpp>
+  #include <model/BuildingStory.hpp>
+  #include <model/InteriorPartitionSurface.hpp>
+  #include <model/PlanarSurfaceGroup.hpp>
+  #include <model/ShadingSurface.hpp>
+  #include <model/SubSurface.hpp>
+  #include <model/Surface.hpp>
   #include <gltf/GltfBoundingBox.hpp>
 //  #include <gltf/GltfMaterialData.hpp>
   #include <gltf/GltfModelObjectMetaData.hpp>
