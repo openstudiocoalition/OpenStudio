@@ -16,6 +16,7 @@ class OpenStudioBuildRecipe(ConanFile):
 
     options = {
         "with_ruby": [True, False],
+        "ruby_version": ["ANY"],
         "with_python": [True, False],
         "with_csharp": [True, False],
         "with_testing": [True, False],
@@ -23,6 +24,7 @@ class OpenStudioBuildRecipe(ConanFile):
     }
     default_options = {
         "with_ruby": True,
+        "ruby_version": "3.2.2",
         "with_python": True,
         "with_csharp": False,
         "with_testing": True,
@@ -31,7 +33,7 @@ class OpenStudioBuildRecipe(ConanFile):
 
     def requirements(self):
         if self.options.with_ruby:
-            self.requires("ruby/3.2.2")
+            self.requires(f"ruby/{self.options.ruby_version}")
 
         if is_apple_os(self):
             self.requires(

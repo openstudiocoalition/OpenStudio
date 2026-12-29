@@ -32,20 +32,32 @@ else()
   set_target_properties(openstudio_rb PROPERTIES SUFFIX ".so" )
 endif()
 
+if(BUILD_ALT_RUBY_BINDINGS_ONLY)
+  foreach(_output_type ARCHIVE LIBRARY RUNTIME)
+    set_target_properties(openstudio_rb PROPERTIES
+      "${_output_type}_OUTPUT_DIRECTORY" "${CMAKE_${_output_type}_OUTPUT_DIRECTORY}/ruby/$<IF:$<BOOL:$<CONFIG>>,$<CONFIG>/,>${ALT_RUBY_BINDINGS_VER}")
+  endforeach()
+  set(_ruby_wrapper_dir "$<TARGET_FILE_DIR:openstudio_rb>/..")
+  set(_ruby_install_dir "Ruby/${ALT_RUBY_BINDINGS_VER}")
+else()
+  set(_ruby_wrapper_dir "$<TARGET_FILE_DIR:openstudio_rb>")
+  set(_ruby_install_dir "Ruby")
+endif()
+
 if(MSVC)
   set_target_properties(openstudio_rb PROPERTIES COMPILE_FLAGS "/bigobj /wd4996 /wd5033")
 endif()
 
 add_custom_command(TARGET openstudio_rb
   POST_BUILD
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_CURRENT_SOURCE_DIR}/openstudio.rb $<TARGET_FILE_DIR:openstudio_rb>/openstudio.rb
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_CURRENT_SOURCE_DIR}/openstudio.rb ${_ruby_wrapper_dir}/openstudio.rb
 )
 
 file(GLOB_RECURSE OPENSTUDIO_FILES FOLLOW_SYMLINKS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/openstudio/" "${CMAKE_CURRENT_SOURCE_DIR}/openstudio/**/*.*")
 foreach(OPENSTUDIO_FILE ${OPENSTUDIO_FILES})
   add_custom_command(TARGET openstudio_rb
     POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/openstudio/${OPENSTUDIO_FILE}" "$<TARGET_FILE_DIR:openstudio_rb>/openstudio/${OPENSTUDIO_FILE}"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/openstudio/${OPENSTUDIO_FILE}" "${_ruby_wrapper_dir}/openstudio/${OPENSTUDIO_FILE}"
   )
 endforeach()
 
@@ -94,7 +106,7 @@ endif()
 
 install(TARGETS openstudio_rb
   EXPORT openstudio
-  DESTINATION Ruby
+  DESTINATION "${_ruby_install_dir}"
   COMPONENT "RubyAPI"
 )
 install(FILES openstudio.rb DESTINATION Ruby COMPONENT "RubyAPI")

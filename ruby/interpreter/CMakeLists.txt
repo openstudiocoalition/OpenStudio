@@ -6,6 +6,10 @@ target_include_directories(rubyinterpreter-declarations INTERFACE
   ${CMAKE_CURRENT_SOURCE_DIR}
 )
 
+if(BUILD_ALT_RUBY_BINDINGS_ONLY)
+  return()
+endif()
+
 # Must call CMake itself in order to set the SWIG_DIR env var for add_custom_command
 add_custom_command(
   OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/SWIGRubyRuntime.hxx"

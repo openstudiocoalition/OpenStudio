@@ -1,0 +1,68 @@
+set(ALT_RUBY_EXECUTABLE "" CACHE FILEPATH "System Ruby executable used to test alternate bindings")
+
+if(NOT ALT_RUBY_BINDINGS_VER MATCHES "^([0-9]+)\\.([0-9]+)$")
+  message(FATAL_ERROR "ALT_RUBY_BINDINGS_VER must be a major.minor version, such as 3.4")
+endif()
+set(_alt_ruby_major "${CMAKE_MATCH_1}")
+set(_alt_ruby_minor "${CMAKE_MATCH_2}")
+
+find_package(Ruby "${ALT_RUBY_BINDINGS_VER}" REQUIRED CONFIG)
+if(NOT DEFINED ruby_PACKAGE_FOLDER_RELEASE AND NOT DEFINED ruby_PACKAGE_FOLDER_DEBUG
+   AND NOT DEFINED ruby_PACKAGE_FOLDER_RELWITHDEBINFO AND NOT DEFINED ruby_PACKAGE_FOLDER_MINSIZEREL)
+  message(FATAL_ERROR "The alternate Ruby headers must come from the Conan Ruby package")
+endif()
+if(NOT Ruby_VERSION_STRING MATCHES "^${_alt_ruby_major}\\.${_alt_ruby_minor}\\.")
+  message(FATAL_ERROR "Conan Ruby ${Ruby_VERSION_STRING} does not match ${ALT_RUBY_BINDINGS_VER}")
+endif()
+
+if(BUILD_TESTING)
+  if(NOT EXISTS "${ALT_RUBY_EXECUTABLE}")
+    message(FATAL_ERROR "Set ALT_RUBY_EXECUTABLE to a Ruby ${ALT_RUBY_BINDINGS_VER} executable")
+  endif()
+  execute_process(
+    COMMAND "${ALT_RUBY_EXECUTABLE}" -rrbconfig -e
+            "puts RUBY_VERSION, [0].pack('J').bytesize"
+    RESULT_VARIABLE _alt_ruby_result
+    OUTPUT_VARIABLE _alt_ruby_config
+    ERROR_VARIABLE _alt_ruby_error
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+  )
+  if(NOT _alt_ruby_result STREQUAL "0")
+    message(FATAL_ERROR "Could not query ALT_RUBY_EXECUTABLE: ${_alt_ruby_error}")
+  endif()
+  string(REPLACE "\r\n" "\n" _alt_ruby_config "${_alt_ruby_config}")
+  string(REPLACE "\n" ";" _alt_ruby_config "${_alt_ruby_config}")
+  list(LENGTH _alt_ruby_config _alt_ruby_config_length)
+  if(NOT _alt_ruby_config_length EQUAL 2)
+    message(FATAL_ERROR "Unexpected alternate Ruby configuration: ${_alt_ruby_config}")
+  endif()
+  list(GET _alt_ruby_config 0 _alt_ruby_version)
+  list(GET _alt_ruby_config 1 _alt_ruby_pointer_size)
+  if(NOT _alt_ruby_version MATCHES "^${_alt_ruby_major}\\.${_alt_ruby_minor}\\.")
+    message(FATAL_ERROR "Ruby ${ALT_RUBY_BINDINGS_VER} is required; ${ALT_RUBY_EXECUTABLE} reports ${_alt_ruby_version}")
+  endif()
+  if(NOT _alt_ruby_pointer_size EQUAL CMAKE_SIZEOF_VOID_P)
+    message(FATAL_ERROR "Alternate Ruby and OpenStudio have different pointer sizes")
+  endif()
+endif()
+
+include(CheckCXXSourceCompiles)
+include(CMakePushCheckState)
+cmake_push_check_state(RESET)
+set(CMAKE_REQUIRED_INCLUDES ${Ruby_INCLUDE_DIRS})
+if(DEFINED CMAKE_TRY_COMPILE_TARGET_TYPE)
+  set(_alt_ruby_try_compile_target_type "${CMAKE_TRY_COMPILE_TARGET_TYPE}")
+endif()
+set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
+unset(ALT_RUBY_HEADERS_COMPILE CACHE)
+check_cxx_source_compiles("#include <ruby.h>\n#include <ruby/version.h>\n#if RUBY_API_VERSION_MAJOR != ${_alt_ruby_major} || RUBY_API_VERSION_MINOR != ${_alt_ruby_minor}\n#error Incorrect Ruby header version\n#endif\nint main() { return 0; }" ALT_RUBY_HEADERS_COMPILE)
+if(DEFINED _alt_ruby_try_compile_target_type)
+  set(CMAKE_TRY_COMPILE_TARGET_TYPE "${_alt_ruby_try_compile_target_type}")
+else()
+  unset(CMAKE_TRY_COMPILE_TARGET_TYPE)
+endif()
+cmake_pop_check_state()
+if(NOT ALT_RUBY_HEADERS_COMPILE)
+  message(FATAL_ERROR "Conan Ruby ${ALT_RUBY_BINDINGS_VER} headers are missing or incompatible with this compiler")
+endif()
+message(STATUS "Using Conan Ruby ${Ruby_VERSION_STRING} headers for standalone bindings")

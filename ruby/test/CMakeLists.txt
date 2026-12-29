@@ -1,5 +1,20 @@
 if(BUILD_TESTING)
 
+  if(BUILD_ALT_RUBY_BINDINGS_ONLY)
+    add_test(NAME AltRubyBindings.Smoke
+      COMMAND "${ALT_RUBY_EXECUTABLE}" "-I" "$<TARGET_FILE_DIR:openstudio_rb>/.."
+              "${CMAKE_CURRENT_SOURCE_DIR}/alt_ruby_smoke.rb" "${ALT_RUBY_BINDINGS_VER}")
+    add_test(NAME AltRubyBindings.LoaderErrors
+      COMMAND "${ALT_RUBY_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/alt_ruby_loader_errors.rb"
+              "${CMAKE_CURRENT_SOURCE_DIR}/../module/openstudio.rb" "${ALT_RUBY_BINDINGS_VER}")
+    if(WIN32)
+      add_test(NAME AltRubyBindings.SmokeWithoutRubyInstaller
+        COMMAND "${ALT_RUBY_EXECUTABLE}" "-I" "$<TARGET_FILE_DIR:openstudio_rb>/.."
+                "${CMAKE_CURRENT_SOURCE_DIR}/alt_ruby_smoke.rb" "${ALT_RUBY_BINDINGS_VER}" "--without-rubyinstaller")
+    endif()
+    return()
+  endif()
+
   # find all tests
   file(GLOB RUBY_TEST_SRC "./*.rb")
 
