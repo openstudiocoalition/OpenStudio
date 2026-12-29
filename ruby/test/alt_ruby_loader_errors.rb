@@ -37,7 +37,7 @@ Dir.mktmpdir('openstudio-loader') do |dir|
   RUBY
   ['3.2.0', "#{version}.0"].uniq.each do |ruby_version|
     output, error, status = Open3.capture3(RbConfig.ruby, '-e', legacy_check, File.join(dir, 'openstudio.rb'), binding_name, ruby_version)
-    unless status.success? && output.strip == File.expand_path(legacy_binding)
+    unless status.success? && File.identical?(output.strip, legacy_binding)
       raise "Ruby #{ruby_version} legacy binding was not selected: #{error}\n#{output}"
     end
   end
@@ -98,7 +98,7 @@ Dir.mktmpdir('openstudio-loader') do |dir|
 
         %w[runtime no-runtime].each do |mode|
           output, error, status = Open3.capture3(RbConfig.ruby, '-e', windows_check, File.join(wrapper_dir, 'openstudio.rb'), mode)
-          unless status.success? && output.strip == File.expand_path(expected)
+          unless status.success? && File.identical?(output.strip, expected)
             raise "Incorrect DLL selected for #{wrapper_dir} (#{mode}): #{error}\n#{output}"
           end
         end
@@ -128,14 +128,14 @@ Dir.mktmpdir('openstudio-loader') do |dir|
       File.write(versioned_binding, '')
       output, error, status = Open3.capture3(RbConfig.ruby, '-e', legacy_check,
                                              File.join(dir, 'openstudio.rb'), 'openstudio.bundle', ruby_version, 'mac')
-      unless status.success? && output.strip == File.expand_path(versioned_binding)
+      unless status.success? && File.identical?(output.strip, versioned_binding)
         raise "macOS Ruby #{ruby_version} binding was not selected: #{error}\n#{output}"
       end
 
       File.delete(versioned_binding)
       output, error, status = Open3.capture3(RbConfig.ruby, '-e', legacy_check,
                                              File.join(dir, 'openstudio.rb'), 'openstudio.bundle', ruby_version, 'mac')
-      unless status.success? && output.strip == File.expand_path(legacy_binding)
+      unless status.success? && File.identical?(output.strip, legacy_binding)
         raise "macOS Ruby #{ruby_version} legacy binding was not selected: #{error}\n#{output}"
       end
     end
