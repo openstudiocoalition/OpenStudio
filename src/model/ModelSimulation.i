@@ -30,11 +30,9 @@
 
 #endif
 
-// Note JM 2026-08-31: SWIG >= 4.4.0 cannot properly resolve std::vector<ThermalZone> as a parameter
-// or return type here, because ThermalZone is only forward-declared in this module: the real type
-// and its %template(ThermalZoneVector) live in ModelHVAC.i, which imports this module. This used to
-// work with SWIG 4.1.1. Ignore both here (for all languages, not just C#) and reimplement/rebind them
-// in ModelHVAC.i where ThermalZone is fully known.
+// SWIG 4.2.0 through 4.4.0 can generate incompatible vector type names when ThermalZone is only
+// forward-declared here. Its definition and %template(ThermalZoneVector) live in ModelHVAC.i,
+// which imports this module. Reimplement these methods there; they worked with SWIG 4.1.1.
 // See https://github.com/NatLabRockies/OpenStudio/issues/5645
 %ignore openstudio::model::ShadowCalculation::addShadingZoneGroup;
 %ignore openstudio::model::ShadowCalculation::getShadingZoneGroup;

@@ -100,9 +100,6 @@ SWIG_MODELOBJECT(ZoneHVACWaterToAirHeatPump,1);
       namespace model {
 
         // AirCondVRF, reimplemented from ModelHVAC.i
-        std::vector<ZoneHVACTerminalUnitVariableRefrigerantFlow> terminals(const openstudio::model::AirConditionerVariableRefrigerantFlowFluidTemperatureControl& airCondVRF) {
-          return airCondVRF.terminals();
-        }
         bool addTerminal(openstudio::model::AirConditionerVariableRefrigerantFlowFluidTemperatureControl airCondVRF, openstudio::model::ZoneHVACTerminalUnitVariableRefrigerantFlow vrf) {
           return airCondVRF.addTerminal(vrf);
         }
@@ -110,9 +107,6 @@ SWIG_MODELOBJECT(ZoneHVACWaterToAirHeatPump,1);
           airCondVRF.removeTerminal(vrf);
         }
 
-        std::vector<ZoneHVACTerminalUnitVariableRefrigerantFlow> terminals(const openstudio::model::AirConditionerVariableRefrigerantFlowFluidTemperatureControlHR& airCondVRF) {
-          return airCondVRF.terminals();
-        }
         bool addTerminal(openstudio::model::AirConditionerVariableRefrigerantFlowFluidTemperatureControlHR airCondVRF, openstudio::model::ZoneHVACTerminalUnitVariableRefrigerantFlow vrf) {
           return airCondVRF.addTerminal(vrf);
         }
@@ -123,6 +117,34 @@ SWIG_MODELOBJECT(ZoneHVACWaterToAirHeatPump,1);
       } // namespace model
     } // namespace openstudio
   } // %inline
+#endif
+
+// Reimplement the terminals methods ignored in ModelHVAC.i; see issue #5645.
+%inline {
+  namespace openstudio {
+    namespace model {
+      std::vector<ZoneHVACTerminalUnitVariableRefrigerantFlow> terminals(const openstudio::model::AirConditionerVariableRefrigerantFlowFluidTemperatureControl& airCondVRF) {
+        return airCondVRF.terminals();
+      }
+      std::vector<ZoneHVACTerminalUnitVariableRefrigerantFlow> terminals(const openstudio::model::AirConditionerVariableRefrigerantFlowFluidTemperatureControlHR& airCondVRF) {
+        return airCondVRF.terminals();
+      }
+    }
+  }
+}
+
+#if defined SWIGPYTHON
+  %pythoncode %{
+    openstudiomodelhvac.AirConditionerVariableRefrigerantFlowFluidTemperatureControl.terminals = lambda self: terminals(self)
+    openstudiomodelhvac.AirConditionerVariableRefrigerantFlowFluidTemperatureControlHR.terminals = lambda self: terminals(self)
+  %}
+#endif
+
+#if defined SWIGRUBY
+  %init %{
+    rb_eval_string("OpenStudio::Model::AirConditionerVariableRefrigerantFlowFluidTemperatureControl.class_eval { define_method(:terminals) { OpenStudio::Model::ZoneHVACTerminalUnitVariableRefrigerantFlowVector.new(OpenStudio::Model.terminals(self)); } }");
+    rb_eval_string("OpenStudio::Model::AirConditionerVariableRefrigerantFlowFluidTemperatureControlHR.class_eval { define_method(:terminals) { OpenStudio::Model::ZoneHVACTerminalUnitVariableRefrigerantFlowVector.new(OpenStudio::Model.terminals(self)); } }");
+  %}
 #endif
 
 #if defined(SWIGCSHARP)

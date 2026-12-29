@@ -27,18 +27,10 @@
   #define _csharp_module_name OpenStudioModelGeometry
 
   // ignore hvac objects for now, add back in with partial classes in ModelHVAC.i
-  %ignore openstudio::model::Building::thermalZones;
   %ignore openstudio::model::Space::thermalZone;
   %ignore openstudio::model::Space::setThermalZone;
-  %ignore openstudio::model::Space::waterUseEquipment;
 
-  %ignore openstudio::model::Space::zoneMixing;
-  %ignore openstudio::model::Space::supplyZoneMixing;
-  %ignore openstudio::model::Space::exhaustZoneMixing;
-
-  %ignore openstudio::model::DaylightingDeviceTubular::transitionZones;
   %ignore openstudio::model::DaylightingDeviceTubular::addTransitionZone;
-  %ignore openstudio::model::DaylightingDeviceTubular::addTransitionZones;
 
 
   // Ignore this ctor, use of zone.getZonePropertyUserViewFactorsBySurfaceName is preferred anyways (so I won't even reimplement it using partial classes)
@@ -52,9 +44,6 @@
   %ignore openstudio::model::Surface::airflowNetworkSurface;
   %ignore openstudio::model::SubSurface::getAirflowNetworkSurface;
   %ignore openstudio::model::SubSurface::airflowNetworkSurface;
-
-  // ignore generator objects for now, add back in with partial classes in ModelGenerators.i
-  %ignore openstudio::model::PlanarSurface::generatorPhotovoltaics;
 
   // Overload resolution: prefer std::string over char const *
   %ignore openstudio::model::BuildingUnit::setFeature(std::string const&, char const*);
@@ -75,6 +64,17 @@
   %attributeval(openstudio::model::Space, std::vector<openstudio::model::Surface>, surfaces, surfaces);
 
 #endif
+
+// Forward-declared vector element types can produce incompatible SWIG type names.
+// Reimplement these methods in ModelHVAC.i and ModelGenerators.i; see issue #5645.
+%ignore openstudio::model::Building::thermalZones;
+%ignore openstudio::model::Space::waterUseEquipment;
+%ignore openstudio::model::Space::zoneMixing;
+%ignore openstudio::model::Space::supplyZoneMixing;
+%ignore openstudio::model::Space::exhaustZoneMixing;
+%ignore openstudio::model::DaylightingDeviceTubular::transitionZones;
+%ignore openstudio::model::DaylightingDeviceTubular::addTransitionZones;
+%ignore openstudio::model::PlanarSurface::generatorPhotovoltaics;
 
 #if defined SWIGPYTHON
   %pythoncode %{
@@ -358,10 +358,6 @@ SWIG_MODELOBJECT(ExteriorWaterEquipment, 1);
           return spaceType.spaces();
         }
 
-        std::vector<openstudio::model::SubSurface> getSubSurfaces(const openstudio::model::ShadingControl& sc) {
-          return sc.subSurfaces();
-        }
-
         boost::optional<unsigned> getSubSurfaceIndexForShadingControl(const openstudio::model::ShadingControl& sc, const openstudio::model::SubSurface& subSurface) {
           return sc.subSurfaceIndex(subSurface);
         }
@@ -380,14 +376,6 @@ SWIG_MODELOBJECT(ExteriorWaterEquipment, 1);
 
         bool removeSubSurfaceForShadingControl(openstudio::model::ShadingControl sc,  const openstudio::model::SubSurface& subSurface) {
           return sc.removeSubSurface(subSurface);
-        }
-
-        bool addSubSurfacesForShadingControl(openstudio::model::ShadingControl sc, const std::vector<openstudio::model::SubSurface>& subSurfaces) {
-          return sc.addSubSurfaces(subSurfaces);
-        }
-
-        bool setSubSurfacesForShadingControl(openstudio::model::ShadingControl sc, const std::vector<openstudio::model::SubSurface>& subSurfaces) {
-          return sc.setSubSurfaces(subSurfaces);
         }
 
         // EMS Actuator getter/setter for Space (reimplemented from ModelCore.i)
@@ -417,26 +405,28 @@ SWIG_MODELOBJECT(ExteriorWaterEquipment, 1);
 
 #endif
 
-#if defined(SWIGPYTHON) || defined(SWIGRUBY)
-  // See ModelResources.i: SWIG >= 4.4.0 cannot resolve std::vector<SubSurface> as a parameter or
-  // return type there since SubSurface is only forward-declared in that module. Reimplement these
-  // here where SubSurface is fully known, then rebind them onto ShadingControl below.
-  %inline {
-    namespace openstudio {
-      namespace model {
-        std::vector<openstudio::model::SubSurface> getSubSurfaces(const openstudio::model::ShadingControl& sc) {
-          return sc.subSurfaces();
-        }
-        bool addSubSurfacesForShadingControl(openstudio::model::ShadingControl sc, const std::vector<openstudio::model::SubSurface>& subSurfaces) {
-          return sc.addSubSurfaces(subSurfaces);
-        }
-        bool setSubSurfacesForShadingControl(openstudio::model::ShadingControl sc, const std::vector<openstudio::model::SubSurface>& subSurfaces) {
-          return sc.setSubSurfaces(subSurfaces);
-        }
+// Reimplement methods ignored in ModelResources.i using complete vector element types; see issue #5645.
+%inline {
+  namespace openstudio {
+    namespace model {
+      std::vector<openstudio::model::SubSurface> getSubSurfaces(const openstudio::model::ShadingControl& sc) {
+        return sc.subSurfaces();
+      }
+      bool addSubSurfacesForShadingControl(openstudio::model::ShadingControl sc, const std::vector<openstudio::model::SubSurface>& subSurfaces) {
+        return sc.addSubSurfaces(subSurfaces);
+      }
+      bool setSubSurfacesForShadingControl(openstudio::model::ShadingControl sc, const std::vector<openstudio::model::SubSurface>& subSurfaces) {
+        return sc.setSubSurfaces(subSurfaces);
+      }
+      std::vector<openstudio::model::SpaceLoadInstance> getSpaceLoadInstances(const openstudio::model::SpaceLoadDefinition& definition) {
+        return definition.instances();
+      }
+      std::vector<openstudio::model::ExteriorLoadInstance> getExteriorLoadInstances(const openstudio::model::ExteriorLoadDefinition& definition) {
+        return definition.instances();
       }
     }
   }
-#endif
+}
 
 #if defined SWIGPYTHON
   %pythoncode %{
@@ -451,6 +441,14 @@ SWIG_MODELOBJECT(ExteriorWaterEquipment, 1);
     def _setSubSurfaces(self, subSurfaces):
         return setSubSurfacesForShadingControl(self, subSurfaces)
     openstudiomodelresources.ShadingControl.setSubSurfaces = _setSubSurfaces
+
+    def _spaceLoadInstances(self):
+        return getSpaceLoadInstances(self)
+    openstudiomodelresources.SpaceLoadDefinition.instances = _spaceLoadInstances
+
+    def _exteriorLoadInstances(self):
+        return getExteriorLoadInstances(self)
+    openstudiomodelresources.ExteriorLoadDefinition.instances = _exteriorLoadInstances
   %}
 #endif
 
@@ -459,6 +457,8 @@ SWIG_MODELOBJECT(ExteriorWaterEquipment, 1);
     rb_eval_string("OpenStudio::Model::ShadingControl.class_eval { define_method(:subSurfaces) { OpenStudio::Model.getSubSurfaces(self); } }");
     rb_eval_string("OpenStudio::Model::ShadingControl.class_eval { define_method(:addSubSurfaces) { |subSurfaces| OpenStudio::Model.addSubSurfacesForShadingControl(self, subSurfaces); } }");
     rb_eval_string("OpenStudio::Model::ShadingControl.class_eval { define_method(:setSubSurfaces) { |subSurfaces| OpenStudio::Model.setSubSurfacesForShadingControl(self, subSurfaces); } }");
+    rb_eval_string("OpenStudio::Model::SpaceLoadDefinition.class_eval { define_method(:instances) { OpenStudio::Model::SpaceLoadInstanceVector.new(OpenStudio::Model.getSpaceLoadInstances(self)); } }");
+    rb_eval_string("OpenStudio::Model::ExteriorLoadDefinition.class_eval { define_method(:instances) { OpenStudio::Model::ExteriorLoadInstanceVector.new(OpenStudio::Model.getExteriorLoadInstances(self)); } }");
   %}
 #endif
 
@@ -491,6 +491,18 @@ SWIG_MODELOBJECT(ExteriorWaterEquipment, 1);
       public SpaceVector spaces()
       {
         return OpenStudio.OpenStudioModelGeometry.getSpaces(this);
+      }
+    }
+
+    public partial class SpaceLoadDefinition : ResourceObject {
+      public SpaceLoadInstanceVector instances() {
+        return OpenStudio.OpenStudioModelGeometry.getSpaceLoadInstances(this);
+      }
+    }
+
+    public partial class ExteriorLoadDefinition : ResourceObject {
+      public ExteriorLoadInstanceVector instances() {
+        return OpenStudio.OpenStudioModelGeometry.getExteriorLoadInstances(this);
       }
     }
 

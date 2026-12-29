@@ -66,11 +66,13 @@
   // AirCondVRF terminals: in ModelZoneHVAC.i
   %ignore openstudio::model::AirConditionerVariableRefrigerantFlowFluidTemperatureControl::addTerminal;
   %ignore openstudio::model::AirConditionerVariableRefrigerantFlowFluidTemperatureControl::removeTerminal;
-  %ignore openstudio::model::AirConditionerVariableRefrigerantFlowFluidTemperatureControl::terminals;
   %ignore openstudio::model::AirConditionerVariableRefrigerantFlowFluidTemperatureControlHR::addTerminal;
   %ignore openstudio::model::AirConditionerVariableRefrigerantFlowFluidTemperatureControlHR::removeTerminal;
-  %ignore openstudio::model::AirConditionerVariableRefrigerantFlowFluidTemperatureControlHR::terminals;
 #endif
+
+// Reimplement these methods in ModelZoneHVAC.i where the vector element is defined; see issue #5645.
+%ignore openstudio::model::AirConditionerVariableRefrigerantFlowFluidTemperatureControl::terminals;
+%ignore openstudio::model::AirConditionerVariableRefrigerantFlowFluidTemperatureControlHR::terminals;
 
 #if defined SWIGPYTHON
   %pythoncode %{
@@ -401,23 +403,30 @@ SWIG_MODELOBJECT(SetpointManagerSystemNodeResetHumidity,1);
 SWIG_MODELOBJECT(SetpointManagerSystemNodeResetTemperature,1);
 SWIG_MODELOBJECT(LoadingIndex, 1);
 
-#if defined(SWIGCSHARP) || defined(SWIGJAVA)
+// The shared vector helpers below reimplement methods ignored in earlier modules; see issue #5645.
   %inline {
     namespace openstudio {
       namespace model {
+#if defined(SWIGCSHARP) || defined(SWIGJAVA)
         openstudio::model::Node getOutdoorAirNode(openstudio::model::Model model){
           return model.outdoorAirNode();
         }
+#endif
         std::vector<openstudio::model::ThermalZone> getThermalZones(const openstudio::model::Building& building){
           return building.thermalZones();
         }
 
+#if defined(SWIGCSHARP) || defined(SWIGJAVA)
         // Space (ModelGeometry.i)
         boost::optional<openstudio::model::ThermalZone> getThermalZone(const openstudio::model::Space& space){
           return space.thermalZone();
         }
         bool setThermalZone(openstudio::model::Space space, openstudio::model::ThermalZone thermalZone){
           return space.setThermalZone(thermalZone);
+        }
+#endif
+        std::vector<openstudio::model::WaterUseEquipment> getWaterUseEquipment(const openstudio::model::Space& space){
+          return space.waterUseEquipment();
         }
         std::vector<openstudio::model::ZoneMixing> getZoneMixing(const openstudio::model::Space& space){
           return space.zoneMixing();
@@ -429,6 +438,7 @@ SWIG_MODELOBJECT(LoadingIndex, 1);
           return space.exhaustZoneMixing();
         }
 
+#if defined(SWIGCSHARP) || defined(SWIGJAVA)
         openstudio::model::ThermalZone getThermalZone(const openstudio::model::ZonePropertyUserViewFactorsBySurfaceName& zoneProp){
           return zoneProp.thermalZone();
         }
@@ -445,6 +455,8 @@ SWIG_MODELOBJECT(LoadingIndex, 1);
         bool setThermalZoneForEMSActuator(openstudio::model::EnergyManagementSystemActuator actuator, openstudio::model::ThermalZone thermalZone) {
           return actuator.setThermalZone(thermalZone);
         }
+
+#endif
 
         // Reimplemented from ModelSimulation.i
         std::vector<openstudio::model::ThermalZone> getShadingZoneGroup(const openstudio::model::ShadowCalculation& sc, unsigned groupIndex) {
@@ -470,6 +482,7 @@ SWIG_MODELOBJECT(LoadingIndex, 1);
         std::vector<TransitionZone> transitionZones(const openstudio::model::DaylightingDeviceTubular& tubular) {
           return tubular.transitionZones();
         }
+#if defined(SWIGCSHARP) || defined(SWIGJAVA)
         bool addTransitionZone(openstudio::model::DaylightingDeviceTubular tubular, const TransitionZone& transitionZone) {
           return tubular.addTransitionZone(transitionZone);
         }
@@ -477,6 +490,7 @@ SWIG_MODELOBJECT(LoadingIndex, 1);
         bool addTransitionZone(openstudio::model::DaylightingDeviceTubular tubular, const ThermalZone& zone, double length) {
           return tubular.addTransitionZone(zone, length);
         }
+#endif
         bool addTransitionZones(openstudio::model::DaylightingDeviceTubular tubular, const std::vector<TransitionZone>& transitionZones) {
           return tubular.addTransitionZones(transitionZones);
         }
@@ -484,25 +498,6 @@ SWIG_MODELOBJECT(LoadingIndex, 1);
       } // namespace model
     } // namespace openstudio
   } // %inline
-#endif
-
-#if defined(SWIGPYTHON) || defined(SWIGRUBY)
-  // See ModelSimulation.i: SWIG >= 4.4.0 cannot resolve std::vector<ThermalZone> as a parameter or
-  // return type there since ThermalZone is only forward-declared in that module. Reimplement both
-  // here where ThermalZone is fully known, then rebind them onto ShadowCalculation below.
-  %inline {
-    namespace openstudio {
-      namespace model {
-        std::vector<openstudio::model::ThermalZone> getShadingZoneGroup(const openstudio::model::ShadowCalculation& sc, unsigned groupIndex) {
-          return sc.getShadingZoneGroup(groupIndex);
-        }
-        bool addShadingZoneGroup(openstudio::model::ShadowCalculation sc, const std::vector<openstudio::model::ThermalZone>& thermalZones) {
-          return sc.addShadingZoneGroup(thermalZones);
-        }
-      }
-    }
-  }
-#endif
 
 #if defined SWIGPYTHON
   %pythoncode %{
@@ -513,6 +508,16 @@ SWIG_MODELOBJECT(LoadingIndex, 1);
     def _addShadingZoneGroup(self, thermalZones):
         return addShadingZoneGroup(self, thermalZones)
     openstudiomodelsimulation.ShadowCalculation.addShadingZoneGroup = _addShadingZoneGroup
+
+    openstudiomodelgeometry.Building.thermalZones = lambda self: getThermalZones(self)
+    openstudiomodelgeometry.Space.waterUseEquipment = lambda self: getWaterUseEquipment(self)
+    openstudiomodelgeometry.Space.zoneMixing = lambda self: getZoneMixing(self)
+    openstudiomodelgeometry.Space.supplyZoneMixing = lambda self: getSupplyZoneMixing(self)
+    openstudiomodelgeometry.Space.exhaustZoneMixing = lambda self: getExhaustZoneMixing(self)
+    openstudiomodelgeometry.DaylightingDeviceTubular.transitionZones = lambda self: transitionZones(self)
+    openstudiomodelgeometry.DaylightingDeviceTubular.addTransitionZones = lambda self, zones: addTransitionZones(self, zones)
+    openstudiomodelresources.HeatExchangerDesiccantBalancedFlowPerformanceDataType1.heatExchangerDesiccantBalancedFlows = lambda self: getHeatExchangerDesiccantBalancedFlows(self)
+    openstudiomodelresources.ExternalFile.chillerElectricASHRAE205s = lambda self: getChillerElectricASHRAE205s(self)
   %}
 #endif
 
@@ -520,6 +525,14 @@ SWIG_MODELOBJECT(LoadingIndex, 1);
   %init %{
     rb_eval_string("OpenStudio::Model::ShadowCalculation.class_eval { define_method(:getShadingZoneGroup) { |groupIndex| OpenStudio::Model.getShadingZoneGroup(self, groupIndex); } }");
     rb_eval_string("OpenStudio::Model::ShadowCalculation.class_eval { define_method(:addShadingZoneGroup) { |thermalZones| OpenStudio::Model.addShadingZoneGroup(self, thermalZones); } }");
+    rb_eval_string("OpenStudio::Model::Building.class_eval { define_method(:thermalZones) { OpenStudio::Model::ThermalZoneVector.new(OpenStudio::Model.getThermalZones(self)); } }");
+    rb_eval_string("OpenStudio::Model::Space.class_eval { define_method(:waterUseEquipment) { OpenStudio::Model::WaterUseEquipmentVector.new(OpenStudio::Model.getWaterUseEquipment(self)); } }");
+    rb_eval_string("OpenStudio::Model::Space.class_eval { define_method(:zoneMixing) { OpenStudio::Model::ZoneMixingVector.new(OpenStudio::Model.getZoneMixing(self)); } }");
+    rb_eval_string("OpenStudio::Model::Space.class_eval { define_method(:supplyZoneMixing) { OpenStudio::Model::ZoneMixingVector.new(OpenStudio::Model.getSupplyZoneMixing(self)); } }");
+    rb_eval_string("OpenStudio::Model::Space.class_eval { define_method(:exhaustZoneMixing) { OpenStudio::Model::ZoneMixingVector.new(OpenStudio::Model.getExhaustZoneMixing(self)); } }");
+    rb_eval_string("OpenStudio::Model::DaylightingDeviceTubular.class_eval { define_method(:transitionZones) { OpenStudio::Model::TransitionZoneVector.new(OpenStudio::Model.transitionZones(self)); }; define_method(:addTransitionZones) { |zones| OpenStudio::Model.addTransitionZones(self, zones); } }");
+    rb_eval_string("OpenStudio::Model::HeatExchangerDesiccantBalancedFlowPerformanceDataType1.class_eval { define_method(:heatExchangerDesiccantBalancedFlows) { OpenStudio::Model::HeatExchangerDesiccantBalancedFlowVector.new(OpenStudio::Model.getHeatExchangerDesiccantBalancedFlows(self)); } }");
+    rb_eval_string("OpenStudio::Model::ExternalFile.class_eval { define_method(:chillerElectricASHRAE205s) { OpenStudio::Model::ChillerElectricASHRAE205Vector.new(OpenStudio::Model.getChillerElectricASHRAE205s(self)); } }");
   %}
 #endif
 
@@ -552,6 +565,9 @@ SWIG_MODELOBJECT(LoadingIndex, 1);
       public bool setThermalZone(OpenStudio.ThermalZone thermalZone)
       {
         return OpenStudio.OpenStudioModelHVAC.setThermalZone(this, thermalZone);
+      }
+      public WaterUseEquipmentVector waterUseEquipment() {
+        return OpenStudio.OpenStudioModelHVAC.getWaterUseEquipment(this);
       }
       public ZoneMixingVector zoneMixing() {
         return OpenStudio.OpenStudioModelHVAC.getZoneMixing(this);
@@ -630,6 +646,10 @@ SWIG_MODELOBJECT(LoadingIndex, 1);
       }
 
       public bool addTransitionZone(OpenStudio.TransitionZoneVector transitionZones) {
+        return OpenStudio.OpenStudioModelHVAC.addTransitionZones(this, transitionZones);
+      }
+
+      public bool addTransitionZones(OpenStudio.TransitionZoneVector transitionZones) {
         return OpenStudio.OpenStudioModelHVAC.addTransitionZones(this, transitionZones);
       }
     }
