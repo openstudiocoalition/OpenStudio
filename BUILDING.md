@@ -125,6 +125,52 @@ cmake --preset conan-release
 cmake --build --preset conan-release
 ```
 
+## Standalone bindings for an alternate Ruby
+
+Use a separate build directory to build bindings for an alternate Ruby without
+changing the Ruby 3.2 interpreter or CLI. For example, to build for Ruby 3.4:
+
+Export the Ruby 3.4.13 recipe from the Conan recipes checkout, then install the
+dependencies with that Ruby version:
+
+```shell
+conan export /path/to/conan-recipes/recipes/ruby/all --version=3.4.13
+conan install . --output-folder=./build-ruby34 --build=missing --lockfile="" \
+  -o '&:ruby_version=3.4.13' -o '&:with_python=False' -o '&:with_testing=True' \
+  -c tools.cmake.cmaketoolchain:generator=Ninja \
+  -c 'tools.cmake.cmaketoolchain:user_presets=' \
+  -s compiler.cppstd=20 -s build_type=Release
+```
+
+Activate the Conan build environment (`build-ruby34/conanbuild.bat` on
+Windows, or `. ./build-ruby34/conanbuild.sh` on Unix). On Windows, use an x64
+Visual Studio developer command prompt and add the matching MinGW import library
+to the configure command, for example
+`-DALT_RUBY_MINGW_STUB_LIB:FILEPATH=C:/Ruby34-x64/lib/libx64-ucrt-ruby340.dll.a`.
+
+Configure, build, and test:
+
+```shell
+cmake -S . -B ./build-ruby34 -G Ninja \
+  -DCMAKE_TOOLCHAIN_FILE:FILEPATH=./build-ruby34/conan_toolchain.cmake \
+  -DCMAKE_POLICY_DEFAULT_CMP0091=NEW -DCMAKE_BUILD_TYPE=Release \
+  -DBUILD_TESTING=ON \
+  -DBUILD_ALT_RUBY_BINDINGS_ONLY=ON -DALT_RUBY_BINDINGS_VER=3.4 \
+  -DALT_RUBY_EXECUTABLE=/path/to/ruby3.4/executable
+cmake --build ./build-ruby34 --target openstudio_rb
+ctest --test-dir ./build-ruby34 -C Release -R "^AltRubyBindings\\." --output-on-failure
+cpack --config ./build-ruby34/CPackConfig.cmake -C Release
+```
+
+`ALT_RUBY_BINDINGS_VER` must match the major.minor version of the Conan Ruby
+package and `ALT_RUBY_EXECUTABLE`, which is used for testing.
+
+CPack writes a `.tar.gz` package to the build directory with
+`_alt_ruby_<major.minor>` in its name. It contains the shared
+`Ruby/openstudio.rb` loader, compatibility helpers, and `Ruby/<major.minor>/`,
+containing the binding and, on Windows, its matching `openstudiolib.dll` and
+required runtime libraries.
+
 # Updating the Conan Lockfile
 
 If you want to update a dependency in the `conan.lock`, just delete the line, and use this:
