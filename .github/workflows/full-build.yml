@@ -28,7 +28,7 @@ on:
         required: false
         default: false
       jobs:
-        description: "Comma-separated list of jobs to run (e.g. 'linux-build,windows-build'). Leave empty to run all."
+        description: "Comma-separated jobs to run (e.g. 'linux-build,alt-ruby-windows'). Leave empty to run all."
         required: false
         default: ""
       conan_build_all:
@@ -72,6 +72,9 @@ env:
   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
   BUILD_TYPE: Release
   OPENSTUDIO_BUILD: build
+  ALT_RUBY_BUILD: build-alt-ruby
+  ALT_RUBY_VERSION: "3.4"
+  ALT_RUBY_PACKAGE_VERSION: "3.4.13"
   PYTHON_REQUIRED_VERSION: "3.12.2"
   SDKROOT: /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk
   AWS_S3_BUCKET: openstudio-ci-builds
@@ -570,7 +573,8 @@ jobs:
 
     - *run_ctest
 
-    - name: Setup Keychain
+    - &setup_apple_keychain
+      name: Setup Keychain
       # Same refs as the job's environment: the Apple secrets are apple-signing environment secrets, which can only deploy to develop/master/v* tags.
       # So a publish_to_s3 dispatch from another branch publishes an unsigned DMG instead of failing here.
       if: success() && github.repository == 'NatLabRockies/OpenStudio' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
@@ -707,7 +711,8 @@ jobs:
         done
         echo "Code signing completed"
 
-    - name: Delete signing keychain
+    - &delete_apple_keychain
+      name: Delete signing keychain
       if: always()
       run: |
         if [ -n "${KEYCHAIN_PATH:-}" ]; then
@@ -1034,6 +1039,388 @@ jobs:
 
       - *fail_on_test_failures
 
+  alt-ruby-linux:
+    name: Build alternate Ruby - ${{ matrix.pretty }}
+    if: (!inputs.jobs || contains(inputs.jobs, 'alt-ruby-linux'))
+    runs-on: ${{ matrix.os }}
+    container:
+      image: ${{ matrix.container_image }}
+      options: "--privileged -u root"
+    timeout-minutes: 720
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: centos-9-x64
+            pretty: CentOS 9 x64
+            os: ubuntu-24.04
+            container_image: nrel/openstudio-cmake-tools:almalinux9-main
+            conan_extra: -pr:a glibc
+          - platform: ubuntu-2404-x64
+            pretty: Ubuntu 24.04 x64
+            os: ubuntu-24.04
+            container_image: nrel/openstudio-cmake-tools:noble-main
+            conan_extra: ""
+          - platform: ubuntu-2404-arm64
+            pretty: Ubuntu 24.04 ARM64
+            os: ubuntu-24.04-arm
+            container_image: nrel/openstudio-cmake-tools:noble-main
+            conan_extra: ""
+    defaults:
+      run:
+        shell: bash
+    env:
+      CCACHE_DIR: /github/home/.ccache
+      CONAN_HOME: /github/home/.conan2
+    steps:
+      - *checkout
+
+      - &checkout_alt_ruby_recipe
+        name: Checkout alternate Ruby Conan recipe
+        uses: actions/checkout@v7
+        with:
+          repository: openstudiocoalition/conan-recipes
+          # Temporary until the 3.4 recipe is available on the standard Conan remote.
+          ref: 9ffe8745ef7baf966a7e9e9314b8514131a351e4
+          path: conan-recipes
+
+      - name: Enable swap
+        run: |
+          swapfile="$RUNNER_TEMP/alt-ruby-swap"
+          dd if=/dev/zero of="$swapfile" bs=1M count=8192 status=progress
+          chmod 600 "$swapfile"
+          mkswap "$swapfile"
+          swapon "$swapfile"
+
+      - name: Prepare workspace
+        run: |
+          git config --global --add safe.directory '*'
+          mkdir -p "$CCACHE_DIR" "$CONAN_HOME"
+          if [ "${{ matrix.platform }}" = "centos-9-x64" ] && [ -d /usr/local/cmake/bin ]; then
+            echo /usr/local/cmake/bin >> "$GITHUB_PATH"
+          fi
+
+      - name: Build system Ruby for testing
+        # A Ruby built inside each container also works with AlmaLinux's older glibc.
+        run: |
+          archive="$RUNNER_TEMP/ruby-${ALT_RUBY_PACKAGE_VERSION}.tar.gz"
+          curl -fsSL --retry 3 "https://cache.ruby-lang.org/pub/ruby/${ALT_RUBY_VERSION}/ruby-${ALT_RUBY_PACKAGE_VERSION}.tar.gz" -o "$archive"
+          echo "d0d3bf3dd8c224a3c3b7ecd816a0f1b2cbcf4f87b5afcbdbe91d3fef177f351a  $archive" | sha256sum --check
+          tar -xzf "$archive" -C "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP/ruby-${ALT_RUBY_PACKAGE_VERSION}"
+          ./configure --prefix="$RUNNER_TEMP/alt-ruby" --disable-install-doc --disable-yjit --disable-rjit
+          make -j "$(nproc)"
+          make install
+          echo "$RUNNER_TEMP/alt-ruby/bin" >> "$GITHUB_PATH"
+
+      - &alt_restore_ccache
+        name: Restore alternate Ruby ccache
+        id: ccache-restore
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-alt-ruby-${{ env.ALT_RUBY_VERSION }}-${{ matrix.os }}-${{ matrix.platform }}-pch=${{ env.ENABLE_PCH }}-${{ github.sha }}
+          restore-keys: |
+            ccache-alt-ruby-${{ env.ALT_RUBY_VERSION }}-${{ matrix.os }}-${{ matrix.platform }}-pch=${{ env.ENABLE_PCH }}-
+
+      - *install_python_deps
+
+      - &alt_setup_conan
+        name: Setup alternate Ruby Conan dependencies
+        uses: ./.github/actions/setup-conan
+        with:
+          cache-key-prefix: conan-alt-ruby-${{ env.ALT_RUBY_PACKAGE_VERSION }}-${{ matrix.os }}-${{ matrix.platform }}-${{ hashFiles('conan-recipes/recipes/ruby/**') }}
+          build-folder: ${{ env.ALT_RUBY_BUILD }}
+          build-type: ${{ env.BUILD_TYPE }}
+          build-policy: ${{ contains(inputs.conan_build_all, matrix.platform) && '*' || 'missing' }}
+          config-install: ${{ matrix.platform == 'centos-9-x64' && 'developer/conan/config' || '' }}
+          recipe-path: conan-recipes/recipes/ruby/all
+          recipe-version: ${{ env.ALT_RUBY_PACKAGE_VERSION }}
+          lockfile-requires: |
+            ruby/${{ env.ALT_RUBY_PACKAGE_VERSION }}#c7bbae6495df018c2622f1dc0175a477
+            openssl/3.2.0#d52f6cbf28a54701393831929f47dbbd
+          extra-args: >-
+            --lockfile=${{ env.ALT_RUBY_BUILD }}/conan.lock
+            -o '&:ruby_version=${{ env.ALT_RUBY_PACKAGE_VERSION }}' -o '&:with_python=False' -o '&:with_benchmark=False'
+            ${{ matrix.conan_extra }}
+
+      - &alt_build_unix
+        name: Configure and build alternate Ruby bindings
+        run: |
+          cmake --preset conan-release \
+            -DBUILD_ALT_RUBY_BINDINGS_ONLY=ON \
+            -DALT_RUBY_BINDINGS_VER="${ALT_RUBY_VERSION}" \
+            -DALT_RUBY_EXECUTABLE:FILEPATH="$(command -v ruby)" \
+            -DENABLE_PCH:BOOL="${ENABLE_PCH}" \
+            -DCMAKE_JOB_POOL_LINK:STRING=console
+          cmake --build --preset conan-release --target openstudio_rb
+
+      - *save_ccache
+
+      - &alt_run_tests
+        name: Test alternate Ruby bindings
+        shell: bash
+        run: ctest --test-dir "$ALT_RUBY_BUILD" -C "$BUILD_TYPE" -R '^AltRubyBindings\.' --no-tests=error --output-on-failure
+
+      - &alt_package_unix
+        name: Package alternate Ruby bindings
+        shell: bash
+        run: |
+          cd "$ALT_RUBY_BUILD"
+          . ./conanbuild.sh
+          cpack -C "$BUILD_TYPE"
+
+      - &alt_verify_package
+        name: Test extracted alternate Ruby package
+        shell: bash
+        run: |
+          shopt -s nullglob
+          build_dir="$ALT_RUBY_BUILD"
+          temp_dir="$RUNNER_TEMP"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            build_dir=$(cygpath -u "$build_dir")
+            temp_dir=$(cygpath -u "$temp_dir")
+          fi
+          packages=("$build_dir"/OpenStudio-*_alt_ruby_"$ALT_RUBY_VERSION".tar.gz)
+          if [ "${#packages[@]}" -ne 1 ]; then
+            echo "::error::Expected one alternate Ruby package, found ${#packages[@]}"
+            exit 1
+          fi
+          mkdir -p "$temp_dir/alt-ruby-package"
+          tar -xzf "${packages[0]}" -C "$temp_dir/alt-ruby-package"
+          ruby_dir="$temp_dir/alt-ruby-package/Ruby"
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            cmp "$temp_dir/alt-ruby-signing/Ruby/$ALT_RUBY_VERSION/openstudio.bundle" "$ruby_dir/$ALT_RUBY_VERSION/openstudio.bundle"
+            codesign --verify --strict "$ruby_dir/$ALT_RUBY_VERSION/openstudio.bundle"
+          elif [ "$RUNNER_OS" = "Windows" ]; then
+            cmp "$build_dir/Products/ruby/$BUILD_TYPE/$ALT_RUBY_VERSION/openstudio.so" "$ruby_dir/$ALT_RUBY_VERSION/openstudio.so"
+            cmp "$build_dir/Products/openstudiolib.dll" "$ruby_dir/$ALT_RUBY_VERSION/openstudiolib.dll"
+          fi
+          ruby -I "$ruby_dir" ruby/test/alt_ruby_smoke.rb "$ALT_RUBY_VERSION"
+          ruby -I "$ruby_dir" -e "require 'openstudio'; %w[openstudio/energyplus/find_energyplus openstudio/measure/ShowRunnerOutput openstudio/ruleset/ShowRunnerOutput].each { |helper| require helper }"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            ruby -I "$ruby_dir" ruby/test/alt_ruby_smoke.rb "$ALT_RUBY_VERSION" --without-rubyinstaller
+          fi
+
+      - &alt_upload_package
+        name: Upload alternate Ruby package
+        uses: actions/upload-artifact@v7
+        with:
+          name: AltRuby-${{ matrix.platform }}-${{ github.sha }}
+          path: ${{ env.ALT_RUBY_BUILD }}/OpenStudio-*_alt_ruby_${{ env.ALT_RUBY_VERSION }}.tar.gz
+          if-no-files-found: error
+
+  alt-ruby-macos:
+    name: Build alternate Ruby - ${{ matrix.pretty }}
+    if: (!inputs.jobs || contains(inputs.jobs, 'alt-ruby-macos'))
+    environment: ${{ github.repository == 'NatLabRockies/OpenStudio' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')) && 'apple-signing' || '' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 720
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-x64
+            pretty: macOS x64
+            os: macos-15-intel
+            macos_dev_target: "13.3"
+            conan_extra: >-
+              -c tools.build:cxxflags="['-D_LIBCPP_ENABLE_CXX17_REMOVED_UNARY_BINARY_FUNCTION', '-Wno-enum-constexpr-conversion']"
+          - platform: macos-arm64
+            pretty: macOS ARM64
+            os: macos-15
+            macos_dev_target: "14.0"
+            conan_extra: >-
+              -c tools.build:cxxflags="['-D_LIBCPP_ENABLE_CXX17_REMOVED_UNARY_BINARY_FUNCTION', '-Wno-enum-constexpr-conversion']"
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      COPYFILE_DISABLE: "1"
+    steps:
+      - *checkout
+      - *checkout_alt_ruby_recipe
+
+      - name: Prepare workspace
+        shell: bash
+        run: |
+          git config --global --add safe.directory '*'
+          echo "MACOSX_DEPLOYMENT_TARGET=${{ matrix.macos_dev_target }}" >> "$GITHUB_ENV"
+          CCACHE_VERSION=4.14.4
+          curl -fsSL "https://github.com/ccache/ccache/releases/download/v${CCACHE_VERSION}/ccache-${CCACHE_VERSION}-darwin.tar.gz" | tar xz -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/ccache-${CCACHE_VERSION}-darwin" >> "$GITHUB_PATH"
+
+      - *alt_restore_ccache
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_REQUIRED_VERSION }}
+
+      - *install_python_deps
+
+      - name: Install Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: ${{ env.ALT_RUBY_VERSION }}
+
+      - *alt_setup_conan
+
+      - *alt_build_unix
+      - *save_ccache
+      - *alt_run_tests
+      - *alt_package_unix
+      - *setup_apple_keychain
+
+      - name: Sign and notarize alternate Ruby binding
+        shell: bash
+        env:
+          APPLE_DEV_ID: ${{ secrets.APPLE_DEV_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_ID_USERNAME: ${{ secrets.APPLE_ID_USERNAME }}
+          APPLE_ID_PASSWORD: ${{ secrets.APPLE_ID_PASSWORD }}
+          PUBLISH_PACKAGE: ${{ github.repository == 'NatLabRockies/OpenStudio' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v') || inputs.publish_to_s3 == true || github.event.inputs.publish_to_s3 == 'true') }}
+        run: |
+          shopt -s nullglob
+          packages=("$ALT_RUBY_BUILD"/OpenStudio-*_alt_ruby_"$ALT_RUBY_VERSION".tar.gz)
+          if [ "${#packages[@]}" -ne 1 ]; then
+            echo "::error::Expected one alternate Ruby package, found ${#packages[@]}"
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/alt-ruby-signing"
+          tar -xzf "${packages[0]}" -C "$RUNNER_TEMP/alt-ruby-signing"
+          binding="$RUNNER_TEMP/alt-ruby-signing/Ruby/$ALT_RUBY_VERSION/openstudio.bundle"
+          test -f "$binding"
+          if [ "$PUBLISH_PACKAGE" = "true" ]; then
+            if [ -z "${KEYCHAIN_PATH:-}" ] || [ -z "$APPLE_DEV_ID" ] || [ -z "$APPLE_TEAM_ID" ] || [ -z "$APPLE_ID_USERNAME" ] || [ -z "$APPLE_ID_PASSWORD" ]; then
+              echo "::error::Apple signing and notarization credentials are required to publish alternate Ruby bindings"
+              exit 1
+            fi
+            codesign --force --sign "$APPLE_DEV_ID" --keychain "$KEYCHAIN_PATH" --timestamp --options runtime "$binding"
+            codesign --verify --strict --verbose=2 "$binding"
+            ditto -c -k --keepParent "$binding" "$RUNNER_TEMP/alt-ruby-notarize.zip"
+            result=$(xcrun notarytool submit "$RUNNER_TEMP/alt-ruby-notarize.zip" --apple-id "$APPLE_ID_USERNAME" --password "$APPLE_ID_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait --output-format json)
+            echo "$result"
+            status=$(echo "$result" | python3 -c 'import json,sys; print(json.load(sys.stdin)["status"])')
+            if [ "$status" != "Accepted" ]; then
+              submission=$(echo "$result" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+              xcrun notarytool log "$submission" --apple-id "$APPLE_ID_USERNAME" --password "$APPLE_ID_PASSWORD" --team-id "$APPLE_TEAM_ID" || true
+              echo "::error::Alternate Ruby binding notarization returned '$status'"
+              exit 1
+            fi
+          else
+            codesign --force --sign - "$binding"
+            codesign --verify --strict "$binding"
+          fi
+          tar -czf "${packages[0]}" -C "$RUNNER_TEMP/alt-ruby-signing" Ruby
+
+      - *delete_apple_keychain
+      - *alt_verify_package
+      - *alt_upload_package
+
+  alt-ruby-windows:
+    name: Build alternate Ruby - ${{ matrix.pretty }}
+    if: (!inputs.jobs || contains(inputs.jobs, 'alt-ruby-windows'))
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 720
+    strategy:
+      matrix:
+        include:
+          - platform: windows-2022-x64
+            pretty: Windows 2022 x64
+            os: windows-2022
+            conan_extra: ""
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      CCACHE_DIR: ${{ github.workspace }}\.ccache
+      RUBYOPT: "-Eutf-8:utf-8"
+      PYTHONUTF8: "1"
+    steps:
+      - *checkout
+      - *checkout_alt_ruby_recipe
+
+      - name: Prepare workspace
+        run: |
+          git config --global --add safe.directory '*'
+          choco install ccache -y --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - *alt_restore_ccache
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_REQUIRED_VERSION }}
+
+      - *install_python_deps
+
+      - name: Install Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: ${{ env.ALT_RUBY_VERSION }}
+
+      - *alt_setup_conan
+
+      - name: Configure and build alternate Ruby bindings
+        run: |
+          $rubyExe = (Get-Command ruby).Source
+          $rubyLibDir = & $rubyExe -rrbconfig -e 'print RbConfig::CONFIG[%q(libdir)]'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $rubySoName = & $rubyExe -rrbconfig -e 'print RbConfig::CONFIG[%q(RUBY_SO_NAME)]'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $stub = Join-Path $rubyLibDir "lib$rubySoName.dll.a"
+          if (-not (Test-Path -LiteralPath $stub -PathType Leaf)) { throw "Ruby MinGW import library not found: $stub" }
+          & $env:ComSpec /c "call $env:ALT_RUBY_BUILD\conanbuild.bat && cmake --preset conan-release -DBUILD_ALT_RUBY_BINDINGS_ONLY=ON -DALT_RUBY_BINDINGS_VER=$env:ALT_RUBY_VERSION -DALT_RUBY_EXECUTABLE:FILEPATH=`"$rubyExe`" -DALT_RUBY_MINGW_STUB_LIB:FILEPATH=`"$stub`" -DENABLE_PCH:BOOL=$env:ENABLE_PCH -DCMAKE_JOB_POOL_LINK:STRING=console && cmake --build --preset conan-release --target openstudio_rb"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - *save_ccache
+      - *alt_run_tests
+
+      - name: Set up signing client
+        if: github.repository == 'NatLabRockies/OpenStudio' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v') || inputs.publish_to_s3 == true || github.event.inputs.publish_to_s3 == 'true')
+        uses: actions/setup-node@v7
+        with:
+          node-version: "18"
+
+      - name: Sign alternate Ruby binaries
+        if: github.repository == 'NatLabRockies/OpenStudio' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v') || inputs.publish_to_s3 == true || github.event.inputs.publish_to_s3 == 'true')
+        timeout-minutes: 60
+        working-directory: ${{ env.ALT_RUBY_BUILD }}
+        env:
+          SIGNING_ACCESS_KEY: ${{ secrets.AWS_SIGNING_ACCESS_KEY }}
+          SIGNING_SECRET_KEY: ${{ secrets.AWS_SIGNING_SECRET_KEY }}
+        run: |
+          if (-not $env:SIGNING_ACCESS_KEY -or -not $env:SIGNING_SECRET_KEY) { throw 'Windows signing credentials are required to publish alternate Ruby bindings' }
+          $binding = "Products\ruby\$env:BUILD_TYPE\$env:ALT_RUBY_VERSION\openstudio.so"
+          $library = 'Products\openstudiolib.dll'
+          if (-not (Test-Path -LiteralPath $binding -PathType Leaf) -or -not (Test-Path -LiteralPath $library -PathType Leaf)) { throw 'Alternate Ruby binaries were not found' }
+          Set-Content -Path .env -Value @("ACCESS_KEY=$env:SIGNING_ACCESS_KEY", "SECRET_KEY=$env:SIGNING_SECRET_KEY")
+          try {
+            New-Item -ItemType Directory -Path signing-input, signing-output -Force | Out-Null
+            # The Ruby extension is a Windows PE binary despite its .so suffix.
+            Copy-Item $binding signing-input\openstudio-binding.dll
+            Copy-Item $library signing-input\openstudiolib.dll
+            Compress-Archive -Path signing-input\* -DestinationPath alt-ruby-binaries.zip
+            & ..\.github\signing-client\Invoke-SigningWithRetry.ps1 alt-ruby-binaries.zip
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Expand-Archive -Path alt-ruby-binaries.signed.zip -DestinationPath signing-output
+            & ..\.github\signing-client\Assert-AuthenticodeSigned.ps1 -Path @('signing-output\openstudio-binding.dll', 'signing-output\openstudiolib.dll')
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Copy-Item signing-output\openstudio-binding.dll $binding -Force
+            Copy-Item signing-output\openstudiolib.dll $library -Force
+          } finally {
+            if (Test-Path -LiteralPath .env) { Remove-Item -LiteralPath .env -Force }
+          }
+
+      - name: Package alternate Ruby bindings
+        working-directory: ${{ env.ALT_RUBY_BUILD }}
+        run: |
+          & $env:ComSpec /c "call conanbuild.bat && cpack -C $env:BUILD_TYPE"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - *alt_verify_package
+      - *alt_upload_package
+
   linux-publish:
     name: Publish Linux Artifacts
     needs: [linux-build]
@@ -1185,12 +1572,78 @@ jobs:
           S3_PREFIX: ${{ github.ref_type == 'tag' && format('releases/{0}/signed', github.ref_name) || format('{0}/signed', github.ref_name) }}
         run: *s3_upload
 
+  alt-ruby-linux-publish:
+    name: Publish Linux alternate Ruby packages
+    needs: [alt-ruby-linux]
+    runs-on: ubuntu-latest
+    if: *publish_if
+    steps:
+      - name: Download alternate Ruby packages
+        uses: actions/download-artifact@v8
+        with:
+          pattern: AltRuby-{ubuntu,centos}-*
+          merge-multiple: true
+          path: installers
+
+      - *configure_aws_credentials
+
+      - name: Publish to S3
+        working-directory: installers
+        env:
+          S3_PREFIX: ${{ github.ref_type == 'tag' && format('releases/{0}', github.ref_name) || format('{0}', github.ref_name) }}
+        run: *s3_upload
+
+  alt-ruby-macos-publish:
+    name: Publish macOS alternate Ruby packages
+    needs: [alt-ruby-macos]
+    runs-on: ubuntu-latest
+    if: *publish_if
+    steps:
+      - name: Download alternate Ruby packages
+        uses: actions/download-artifact@v8
+        with:
+          pattern: AltRuby-macos-*
+          merge-multiple: true
+          path: installers
+
+      - *configure_aws_credentials
+
+      - name: Publish to S3
+        working-directory: installers
+        env:
+          S3_PREFIX: ${{ github.ref_type == 'tag' && format('releases/{0}/signed', github.ref_name) || format('{0}/signed', github.ref_name) }}
+        run: *s3_upload
+
+  alt-ruby-windows-publish:
+    name: Publish Windows alternate Ruby packages
+    needs: [alt-ruby-windows]
+    runs-on: ubuntu-latest
+    if: *publish_if
+    steps:
+      - name: Download alternate Ruby packages
+        uses: actions/download-artifact@v8
+        with:
+          pattern: AltRuby-windows-*
+          merge-multiple: true
+          path: installers
+
+      - *configure_aws_credentials
+
+      - name: Publish to S3
+        working-directory: installers
+        env:
+          S3_PREFIX: ${{ github.ref_type == 'tag' && format('releases/{0}/signed', github.ref_name) || format('{0}/signed', github.ref_name) }}
+        run: *s3_upload
+
   github-release:
     name: Upload Installers to GitHub Release
-    needs: [linux-build, macos-build, windows-build]
+    needs: [linux-build, macos-build, windows-build, alt-ruby-linux, alt-ruby-macos, alt-ruby-windows]
     runs-on: ubuntu-latest
     # Runs on forks too; a failed or skipped platform just has no assets, the others still get uploaded
-    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') }}
+    if: >-
+      ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') &&
+          (needs.linux-build.result == 'success' || needs.macos-build.result == 'success' || needs.windows-build.result == 'success' ||
+           needs.alt-ruby-linux.result == 'success' || needs.alt-ruby-macos.result == 'success' || needs.alt-ruby-windows.result == 'success') }}
     permissions:
       contents: write
     steps:
@@ -1217,6 +1670,30 @@ jobs:
         with:
           # Forks skip Windows signing, so the unsigned EXE is the only one they have. Upstream, it only exists when signing failed: never release it
           pattern: ${{ github.repository == 'NatLabRockies/OpenStudio' && 'OS-Installers-windows-*' || 'OS-{Installers-windows,Unsigned-EXE-windows}-*' }}
+          merge-multiple: true
+          path: installers
+
+      - name: Download Linux alternate Ruby packages
+        if: needs.alt-ruby-linux.result == 'success'
+        uses: actions/download-artifact@v8
+        with:
+          pattern: AltRuby-{ubuntu,centos}-*
+          merge-multiple: true
+          path: installers
+
+      - name: Download macOS alternate Ruby packages
+        if: needs.alt-ruby-macos.result == 'success'
+        uses: actions/download-artifact@v8
+        with:
+          pattern: AltRuby-macos-*
+          merge-multiple: true
+          path: installers
+
+      - name: Download Windows alternate Ruby packages
+        if: needs.alt-ruby-windows.result == 'success'
+        uses: actions/download-artifact@v8
+        with:
+          pattern: AltRuby-windows-*
           merge-multiple: true
           path: installers
 

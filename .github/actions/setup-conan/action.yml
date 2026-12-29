@@ -22,6 +22,15 @@ inputs:
   extra-args:
     description: "Extra arguments passed to conan install"
     default: ""
+  recipe-path:
+    description: "Optional local recipe to export before installing"
+    default: ""
+  recipe-version:
+    description: "Version of the optional local recipe"
+    default: ""
+  lockfile-requires:
+    description: "Optional newline-separated requirements to add to a copy of conan.lock"
+    default: ""
 
 outputs:
   cache-hit:
@@ -96,6 +105,28 @@ runs:
           begin_group "Config install"
           conan config install "${{ inputs.config-install }}"
           echo "::endgroup::"
+        fi
+
+    - name: Export local recipe and extend lockfile
+      if: inputs.recipe-path != '' || inputs.lockfile-requires != ''
+      shell: bash
+      env:
+        RECIPE_PATH: ${{ inputs.recipe-path }}
+        RECIPE_VERSION: ${{ inputs.recipe-version }}
+        LOCKFILE_REQUIRES: ${{ inputs.lockfile-requires }}
+        BUILD_FOLDER: ${{ inputs.build-folder }}
+      run: |
+        if [ -n "$RECIPE_PATH" ]; then
+          test -n "$RECIPE_VERSION"
+          conan export "$RECIPE_PATH" --version="$RECIPE_VERSION"
+        fi
+        if [ -n "$LOCKFILE_REQUIRES" ]; then
+          requirements=()
+          while IFS= read -r reference; do
+            [ -z "$reference" ] || requirements+=("--requires=$reference")
+          done <<< "$LOCKFILE_REQUIRES"
+          mkdir -p "$BUILD_FOLDER"
+          conan lock add --lockfile=conan.lock --lockfile-out="$BUILD_FOLDER/conan.lock" "${requirements[@]}"
         fi
 
     - name: Conan install
