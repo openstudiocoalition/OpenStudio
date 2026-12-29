@@ -1125,10 +1125,9 @@ jobs:
 
       - *install_python_deps
 
-      - &alt_setup_conan
-        name: Setup alternate Ruby Conan dependencies
+      - name: Setup alternate Ruby Conan dependencies
         uses: ./.github/actions/setup-conan
-        with:
+        with: &alt_setup_conan_inputs
           cache-key-prefix: conan-alt-ruby-${{ env.ALT_RUBY_PACKAGE_VERSION }}-${{ matrix.os }}-${{ matrix.platform }}-${{ hashFiles('conan-recipes/recipes/ruby/**') }}
           build-folder: ${{ env.ALT_RUBY_BUILD }}
           build-type: ${{ env.BUILD_TYPE }}
@@ -1262,7 +1261,9 @@ jobs:
         with:
           ruby-version: ${{ env.ALT_RUBY_VERSION }}
 
-      - *alt_setup_conan
+      - name: Setup alternate Ruby Conan dependencies
+        uses: ./.github/actions/setup-conan
+        with: *alt_setup_conan_inputs
 
       - *alt_build_unix
       - *save_ccache
@@ -1359,7 +1360,12 @@ jobs:
         with:
           ruby-version: ${{ env.ALT_RUBY_VERSION }}
 
-      - *alt_setup_conan
+      - name: Setup alternate Ruby Conan dependencies
+        uses: ./.github/actions/setup-conan
+        env:
+          # RubyInstaller sets MAKE=make, but OpenSSL's MSVC build uses NMAKE.
+          MAKE: nmake
+        with: *alt_setup_conan_inputs
 
       - name: Configure and build alternate Ruby bindings
         run: |
