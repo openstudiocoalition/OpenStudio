@@ -73,8 +73,6 @@ env:
   BUILD_TYPE: Release
   OPENSTUDIO_BUILD: build
   ALT_RUBY_BUILD: build-alt-ruby
-  ALT_RUBY_VERSION: "3.4"
-  ALT_RUBY_PACKAGE_VERSION: "3.4.13"
   PYTHON_REQUIRED_VERSION: "3.12.2"
   SDKROOT: /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk
   AWS_S3_BUCKET: openstudio-ci-builds
@@ -1040,7 +1038,7 @@ jobs:
       - *fail_on_test_failures
 
   alt-ruby-linux:
-    name: Build alternate Ruby - ${{ matrix.pretty }}
+    name: Build alternate Ruby ${{ matrix.ruby_version }} - ${{ matrix.pretty }}
     if: (!inputs.jobs || contains(inputs.jobs, 'alt-ruby-linux'))
     runs-on: ${{ matrix.os }}
     container:
@@ -1050,6 +1048,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        ruby_version: ["3.4", "4.0"]
         include:
           - platform: centos-9-x64
             pretty: CentOS 9 x64
@@ -1066,12 +1065,26 @@ jobs:
             os: ubuntu-24.04-arm
             container_image: nrel/openstudio-cmake-tools:noble-main
             conan_extra: ""
+          - &alt_ruby_3_4
+            ruby_version: "3.4"
+            ruby_package_version: "3.4.13"
+            ruby_package_sha256: d0d3bf3dd8c224a3c3b7ecd816a0f1b2cbcf4f87b5afcbdbe91d3fef177f351a
+            ruby_recipe_revision: a38f4d830e7a9f4a91f274e9c487e89c
+          - &alt_ruby_4_0
+            ruby_version: "4.0"
+            ruby_package_version: "4.0.10"
+            ruby_package_sha256: b53eef3371fa5d3e3b74340edcd015f06d5d8853968d4e539a5264fce41ed9f1
+            ruby_recipe_revision: 4fe1ce20f657e0809d5e2afc7c3f0b5e
     defaults:
       run:
         shell: bash
     env:
       CCACHE_DIR: /github/home/.ccache
       CONAN_HOME: /github/home/.conan2
+      ALT_RUBY_VERSION: ${{ matrix.ruby_version }}
+      ALT_RUBY_PACKAGE_VERSION: ${{ matrix.ruby_package_version }}
+      ALT_RUBY_PACKAGE_SHA256: ${{ matrix.ruby_package_sha256 }}
+      ALT_RUBY_RECIPE_REVISION: ${{ matrix.ruby_recipe_revision }}
     steps:
       - *checkout
 
@@ -1080,8 +1093,8 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: openstudiocoalition/conan-recipes
-          # Temporary until the 3.4 recipe is available on the standard Conan remote.
-          ref: 9ffe8745ef7baf966a7e9e9314b8514131a351e4
+          # Keep using the recipe branch until Ruby 3.4 and 4.0 are available on the standard Conan remote.
+          ref: ruby_3_4
           path: conan-recipes
 
       - name: Enable swap
@@ -1105,7 +1118,7 @@ jobs:
         run: |
           archive="$RUNNER_TEMP/ruby-${ALT_RUBY_PACKAGE_VERSION}.tar.gz"
           curl -fsSL --retry 3 "https://cache.ruby-lang.org/pub/ruby/${ALT_RUBY_VERSION}/ruby-${ALT_RUBY_PACKAGE_VERSION}.tar.gz" -o "$archive"
-          echo "d0d3bf3dd8c224a3c3b7ecd816a0f1b2cbcf4f87b5afcbdbe91d3fef177f351a  $archive" | sha256sum --check
+          echo "$ALT_RUBY_PACKAGE_SHA256  $archive" | sha256sum --check
           tar -xzf "$archive" -C "$RUNNER_TEMP"
           cd "$RUNNER_TEMP/ruby-${ALT_RUBY_PACKAGE_VERSION}"
           ./configure --prefix="$RUNNER_TEMP/alt-ruby" --disable-install-doc --disable-yjit --disable-rjit
@@ -1136,7 +1149,7 @@ jobs:
           recipe-path: conan-recipes/recipes/ruby/all
           recipe-version: ${{ env.ALT_RUBY_PACKAGE_VERSION }}
           lockfile-requires: |
-            ruby/${{ env.ALT_RUBY_PACKAGE_VERSION }}#c7bbae6495df018c2622f1dc0175a477
+            ruby/${{ env.ALT_RUBY_PACKAGE_VERSION }}#${{ env.ALT_RUBY_RECIPE_REVISION }}
             openssl/3.2.0#d52f6cbf28a54701393831929f47dbbd
           extra-args: >-
             --lockfile=${{ env.ALT_RUBY_BUILD }}/conan.lock
@@ -1205,12 +1218,12 @@ jobs:
         name: Upload alternate Ruby package
         uses: actions/upload-artifact@v7
         with:
-          name: AltRuby-${{ matrix.platform }}-${{ github.sha }}
+          name: AltRuby-${{ matrix.platform }}-${{ matrix.ruby_version }}-${{ github.sha }}
           path: ${{ env.ALT_RUBY_BUILD }}/OpenStudio-*_alt_ruby_${{ env.ALT_RUBY_VERSION }}.tar.gz
           if-no-files-found: error
 
   alt-ruby-macos:
-    name: Build alternate Ruby - ${{ matrix.pretty }}
+    name: Build alternate Ruby ${{ matrix.ruby_version }} - ${{ matrix.pretty }}
     if: (!inputs.jobs || contains(inputs.jobs, 'alt-ruby-macos'))
     environment: ${{ github.repository == 'NatLabRockies/OpenStudio' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')) && 'apple-signing' || '' }}
     runs-on: ${{ matrix.os }}
@@ -1218,6 +1231,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        ruby_version: ["3.4", "4.0"]
         include:
           - platform: macos-x64
             pretty: macOS x64
@@ -1231,9 +1245,13 @@ jobs:
             macos_dev_target: "14.0"
             conan_extra: >-
               -c tools.build:cxxflags="['-D_LIBCPP_ENABLE_CXX17_REMOVED_UNARY_BINARY_FUNCTION', '-Wno-enum-constexpr-conversion']"
+          - *alt_ruby_3_4
+          - *alt_ruby_4_0
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       COPYFILE_DISABLE: "1"
+      ALT_RUBY_VERSION: ${{ matrix.ruby_version }}
+      ALT_RUBY_PACKAGE_VERSION: ${{ matrix.ruby_package_version }}
     steps:
       - *checkout
       - *checkout_alt_ruby_recipe
@@ -1259,7 +1277,7 @@ jobs:
       - name: Install Ruby
         uses: ruby/setup-ruby@v1
         with:
-          ruby-version: ${{ env.ALT_RUBY_VERSION }}
+          ruby-version: ${{ env.ALT_RUBY_PACKAGE_VERSION }}
 
       - name: Setup alternate Ruby Conan dependencies
         uses: ./.github/actions/setup-conan
@@ -1318,17 +1336,20 @@ jobs:
       - *alt_upload_package
 
   alt-ruby-windows:
-    name: Build alternate Ruby - ${{ matrix.pretty }}
+    name: Build alternate Ruby ${{ matrix.ruby_version }} - ${{ matrix.pretty }}
     if: (!inputs.jobs || contains(inputs.jobs, 'alt-ruby-windows'))
     runs-on: ${{ matrix.os }}
     timeout-minutes: 720
     strategy:
       matrix:
+        ruby_version: ["3.4", "4.0"]
         include:
           - platform: windows-2022-x64
             pretty: Windows 2022 x64
             os: windows-2022
             conan_extra: ""
+          - *alt_ruby_3_4
+          - *alt_ruby_4_0
     defaults:
       run:
         shell: pwsh
@@ -1336,6 +1357,8 @@ jobs:
       CCACHE_DIR: ${{ github.workspace }}\.ccache
       RUBYOPT: "-Eutf-8:utf-8"
       PYTHONUTF8: "1"
+      ALT_RUBY_VERSION: ${{ matrix.ruby_version }}
+      ALT_RUBY_PACKAGE_VERSION: ${{ matrix.ruby_package_version }}
     steps:
       - *checkout
       - *checkout_alt_ruby_recipe
@@ -1358,7 +1381,7 @@ jobs:
       - name: Install Ruby
         uses: ruby/setup-ruby@v1
         with:
-          ruby-version: ${{ env.ALT_RUBY_VERSION }}
+          ruby-version: ${{ env.ALT_RUBY_PACKAGE_VERSION }}
 
       - name: Setup alternate Ruby Conan dependencies
         uses: ./.github/actions/setup-conan
