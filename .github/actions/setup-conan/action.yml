@@ -23,7 +23,7 @@ inputs:
     description: "Extra arguments passed to conan install"
     default: ""
   recipe-path:
-    description: "Optional local recipe to export before installing"
+    description: "Optional local recipe to export and add to a copy of conan.lock"
     default: ""
   recipe-version:
     description: "Version of the optional local recipe"
@@ -116,15 +116,19 @@ runs:
         LOCKFILE_REQUIRES: ${{ inputs.lockfile-requires }}
         BUILD_FOLDER: ${{ inputs.build-folder }}
       run: |
+        requirements=()
         if [ -n "$RECIPE_PATH" ]; then
-          test -n "$RECIPE_VERSION"
-          conan export "$RECIPE_PATH" --version="$RECIPE_VERSION"
+          : "${RECIPE_VERSION:?recipe-version is required when recipe-path is set}"
+          reference=$(conan export "$RECIPE_PATH" --version="$RECIPE_VERSION" --format=json |
+            python -c 'import json, sys; print(json.load(sys.stdin)["reference"])')
+          requirements+=("--requires=$reference")
         fi
         if [ -n "$LOCKFILE_REQUIRES" ]; then
-          requirements=()
           while IFS= read -r reference; do
             [ -z "$reference" ] || requirements+=("--requires=$reference")
           done <<< "$LOCKFILE_REQUIRES"
+        fi
+        if [ "${#requirements[@]}" -gt 0 ]; then
           mkdir -p "$BUILD_FOLDER"
           conan lock add --lockfile=conan.lock --lockfile-out="$BUILD_FOLDER/conan.lock" "${requirements[@]}"
         fi

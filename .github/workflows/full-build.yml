@@ -1049,6 +1049,7 @@ jobs:
       fail-fast: false
       matrix:
         ruby_version: ["3.4", "4.0"]
+        platform: [centos-9-x64, ubuntu-2404-x64, ubuntu-2404-arm64]
         include:
           - platform: centos-9-x64
             pretty: CentOS 9 x64
@@ -1069,12 +1070,10 @@ jobs:
             ruby_version: "3.4"
             ruby_package_version: "3.4.13"
             ruby_package_sha256: d0d3bf3dd8c224a3c3b7ecd816a0f1b2cbcf4f87b5afcbdbe91d3fef177f351a
-            ruby_recipe_revision: a38f4d830e7a9f4a91f274e9c487e89c
           - &alt_ruby_4_0
             ruby_version: "4.0"
             ruby_package_version: "4.0.10"
             ruby_package_sha256: b53eef3371fa5d3e3b74340edcd015f06d5d8853968d4e539a5264fce41ed9f1
-            ruby_recipe_revision: 4fe1ce20f657e0809d5e2afc7c3f0b5e
     defaults:
       run:
         shell: bash
@@ -1084,7 +1083,6 @@ jobs:
       ALT_RUBY_VERSION: ${{ matrix.ruby_version }}
       ALT_RUBY_PACKAGE_VERSION: ${{ matrix.ruby_package_version }}
       ALT_RUBY_PACKAGE_SHA256: ${{ matrix.ruby_package_sha256 }}
-      ALT_RUBY_RECIPE_REVISION: ${{ matrix.ruby_recipe_revision }}
     steps:
       - *checkout
 
@@ -1093,8 +1091,8 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: openstudiocoalition/conan-recipes
-          # Keep using the recipe branch until Ruby 3.4 and 4.0 are available on the standard Conan remote.
-          ref: ruby_3_4
+          # Pin the recipe branch until Ruby 3.4 and 4.0 are available on the standard Conan remote.
+          ref: 8f98a4cd11db6d16d1a8680dd46892e2188a2322
           path: conan-recipes
 
       - name: Enable swap
@@ -1149,7 +1147,6 @@ jobs:
           recipe-path: conan-recipes/recipes/ruby/all
           recipe-version: ${{ env.ALT_RUBY_PACKAGE_VERSION }}
           lockfile-requires: |
-            ruby/${{ env.ALT_RUBY_PACKAGE_VERSION }}#${{ env.ALT_RUBY_RECIPE_REVISION }}
             openssl/3.2.0#d52f6cbf28a54701393831929f47dbbd
           extra-args: >-
             --lockfile=${{ env.ALT_RUBY_BUILD }}/conan.lock
@@ -1232,6 +1229,7 @@ jobs:
       fail-fast: false
       matrix:
         ruby_version: ["3.4", "4.0"]
+        platform: [macos-x64, macos-arm64]
         include:
           - platform: macos-x64
             pretty: macOS x64
@@ -1343,6 +1341,7 @@ jobs:
     strategy:
       matrix:
         ruby_version: ["3.4", "4.0"]
+        platform: [windows-2022-x64]
         include:
           - platform: windows-2022-x64
             pretty: Windows 2022 x64
