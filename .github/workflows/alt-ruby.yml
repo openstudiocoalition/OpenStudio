@@ -1,0 +1,227 @@
+name: Alternate Ruby Packages
+
+on:
+  push:
+    branches:
+      - v3_11_0_ruby_3_4
+  workflow_dispatch:
+
+concurrency:
+  group: alt-ruby-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  BUILD_TYPE: Release
+  ALT_RUBY_BUILD: build-alt-ruby
+  ALT_RUBY_VERSION: "3.4"
+  ALT_RUBY_PACKAGE_VERSION: "3.4.13"
+  PYTHON_REQUIRED_VERSION: "3.12.2"
+  CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  CCACHE_COMPRESS: "true"
+  CCACHE_MAXSIZE: "10G"
+  CCACHE_COMPILERCHECK: content
+
+jobs:
+  alt-ruby:
+    name: Build alternate Ruby 3.4 - ${{ matrix.pretty }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 720
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-2022-x64
+            pretty: Windows 2022 x64
+            os: windows-2022
+            conan_extra: ""
+          # The deployment targets match the OpenStudio 3.11.0 release
+          - platform: macos-x64
+            pretty: macOS x64
+            os: macos-15-intel
+            macos_dev_target: "12.1"
+            conan_extra: >-
+              -s os.version=12.1
+              -c tools.build:cxxflags="['-D_LIBCPP_ENABLE_CXX17_REMOVED_UNARY_BINARY_FUNCTION', '-Wno-enum-constexpr-conversion']"
+          - platform: macos-arm64
+            pretty: macOS ARM64
+            os: macos-15
+            macos_dev_target: "13.0"
+            conan_extra: >-
+              -s os.version=13.0
+              -c tools.build:cxxflags="['-D_LIBCPP_ENABLE_CXX17_REMOVED_UNARY_BINARY_FUNCTION', '-Wno-enum-constexpr-conversion']"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Checkout alternate Ruby Conan recipe
+        uses: actions/checkout@v7
+        with:
+          repository: openstudiocoalition/conan-recipes
+          # Pin the recipe branch until Ruby 3.4 is available on the standard Conan remote.
+          ref: 8f98a4cd11db6d16d1a8680dd46892e2188a2322
+          path: conan-recipes
+
+      - name: Prepare macOS workspace
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          echo "MACOSX_DEPLOYMENT_TARGET=${{ matrix.macos_dev_target }}" >> "$GITHUB_ENV"
+          echo "SDKROOT=/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk" >> "$GITHUB_ENV"
+          CCACHE_VERSION=4.14.4
+          curl -fsSL "https://github.com/ccache/ccache/releases/download/v${CCACHE_VERSION}/ccache-${CCACHE_VERSION}-darwin.tar.gz" | tar xz -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/ccache-${CCACHE_VERSION}-darwin" >> "$GITHUB_PATH"
+
+      - name: Prepare Windows workspace
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install ccache -y --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Add-Content -Path $env:GITHUB_ENV -Value 'RUBYOPT=-Eutf-8:utf-8', 'PYTHONUTF8=1'
+
+      - name: Restore ccache
+        id: ccache-restore
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-alt-ruby-${{ env.ALT_RUBY_VERSION }}-${{ matrix.platform }}-${{ github.sha }}
+          restore-keys: |
+            ccache-alt-ruby-${{ env.ALT_RUBY_VERSION }}-${{ matrix.platform }}-
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_REQUIRED_VERSION }}
+
+      - name: Install Python dependencies
+        shell: bash
+        run: python -m pip install -r python/requirements.txt
+
+      - name: Install Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: ${{ env.ALT_RUBY_PACKAGE_VERSION }}
+
+      - name: Setup alternate Ruby Conan dependencies
+        uses: ./.github/actions/setup-conan
+        env:
+          # RubyInstaller sets MAKE=make, but OpenSSL's MSVC build uses NMAKE.
+          MAKE: ${{ runner.os == 'Windows' && 'nmake' || 'make' }}
+        with:
+          cache-key-prefix: conan-alt-ruby-${{ env.ALT_RUBY_PACKAGE_VERSION }}-${{ matrix.platform }}-${{ hashFiles('conan-recipes/recipes/ruby/**') }}
+          build-folder: ${{ env.ALT_RUBY_BUILD }}
+          build-type: ${{ env.BUILD_TYPE }}
+          recipe-path: conan-recipes/recipes/ruby/all
+          recipe-version: ${{ env.ALT_RUBY_PACKAGE_VERSION }}
+          lockfile-requires: |
+            openssl/3.2.0#d52f6cbf28a54701393831929f47dbbd
+          extra-args: >-
+            --lockfile=${{ env.ALT_RUBY_BUILD }}/conan.lock
+            -o '&:ruby_version=${{ env.ALT_RUBY_PACKAGE_VERSION }}' -o '&:with_python=False' -o '&:with_benchmark=False'
+            ${{ matrix.conan_extra }}
+
+      - name: Configure and build alternate Ruby bindings (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          cmake --preset conan-release \
+            -DBUILD_ALT_RUBY_BINDINGS_ONLY=ON \
+            -DALT_RUBY_BINDINGS_VER="${ALT_RUBY_VERSION}" \
+            -DALT_RUBY_EXECUTABLE:FILEPATH="$(command -v ruby)" \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET:STRING=${{ matrix.macos_dev_target }} \
+            -DCMAKE_JOB_POOL_LINK:STRING=console
+          cmake --build --preset conan-release --target openstudio_rb
+
+      - name: Configure and build alternate Ruby bindings (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $rubyExe = (Get-Command ruby).Source
+          $rubyLibDir = & $rubyExe -rrbconfig -e 'print RbConfig::CONFIG[%q(libdir)]'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $rubySoName = & $rubyExe -rrbconfig -e 'print RbConfig::CONFIG[%q(RUBY_SO_NAME)]'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $stub = Join-Path $rubyLibDir "lib$rubySoName.dll.a"
+          if (-not (Test-Path -LiteralPath $stub -PathType Leaf)) { throw "Ruby MinGW import library not found: $stub" }
+          & $env:ComSpec /c "call $env:ALT_RUBY_BUILD\conanbuild.bat && cmake --preset conan-release -DBUILD_ALT_RUBY_BINDINGS_ONLY=ON -DALT_RUBY_BINDINGS_VER=$env:ALT_RUBY_VERSION -DALT_RUBY_EXECUTABLE:FILEPATH=`"$rubyExe`" -DALT_RUBY_MINGW_STUB_LIB:FILEPATH=`"$stub`" -DCMAKE_JOB_POOL_LINK:STRING=console && cmake --build --preset conan-release --target openstudio_rb"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Save ccache
+        if: ${{ !cancelled() && steps.ccache-restore.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ steps.ccache-restore.outputs.cache-primary-key }}
+
+      - name: Test alternate Ruby bindings
+        shell: bash
+        run: ctest --test-dir "$ALT_RUBY_BUILD" -C "$BUILD_TYPE" -R '^AltRubyBindings\.' --no-tests=error --output-on-failure
+
+      - name: Package alternate Ruby bindings (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          cd "$ALT_RUBY_BUILD"
+          . ./conanbuild.sh
+          cpack -C "$BUILD_TYPE"
+
+      - name: Package alternate Ruby bindings (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        working-directory: ${{ env.ALT_RUBY_BUILD }}
+        run: |
+          & $env:ComSpec /c "call conanbuild.bat && cpack -C $env:BUILD_TYPE"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # These packages are not signed with a developer certificate. An ad-hoc signature is enough to load them on Apple Silicon.
+      - name: Ad-hoc sign the macOS binding
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          shopt -s nullglob
+          packages=("$ALT_RUBY_BUILD"/OpenStudio-*_alt_ruby_"$ALT_RUBY_VERSION".tar.gz)
+          if [ "${#packages[@]}" -ne 1 ]; then
+            echo "::error::Expected one alternate Ruby package, found ${#packages[@]}"
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/alt-ruby-signing"
+          tar -xzf "${packages[0]}" -C "$RUNNER_TEMP/alt-ruby-signing"
+          binding="$RUNNER_TEMP/alt-ruby-signing/Ruby/$ALT_RUBY_VERSION/openstudio.bundle"
+          codesign --force --sign - "$binding"
+          codesign --verify --strict "$binding"
+          COPYFILE_DISABLE=1 tar -czf "${packages[0]}" -C "$RUNNER_TEMP/alt-ruby-signing" Ruby
+
+      - name: Test extracted alternate Ruby package
+        shell: bash
+        run: |
+          shopt -s nullglob
+          build_dir="$ALT_RUBY_BUILD"
+          temp_dir="$RUNNER_TEMP"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            build_dir=$(cygpath -u "$build_dir")
+            temp_dir=$(cygpath -u "$temp_dir")
+          fi
+          packages=("$build_dir"/OpenStudio-*_alt_ruby_"$ALT_RUBY_VERSION".tar.gz)
+          if [ "${#packages[@]}" -ne 1 ]; then
+            echo "::error::Expected one alternate Ruby package, found ${#packages[@]}"
+            exit 1
+          fi
+          mkdir -p "$temp_dir/alt-ruby-package"
+          tar -xzf "${packages[0]}" -C "$temp_dir/alt-ruby-package"
+          ruby_dir="$temp_dir/alt-ruby-package/Ruby"
+          ruby -I "$ruby_dir" ruby/test/alt_ruby_smoke.rb "$ALT_RUBY_VERSION"
+          ruby -I "$ruby_dir" -e "require 'openstudio'; %w[openstudio/energyplus/find_energyplus openstudio/measure/ShowRunnerOutput openstudio/ruleset/ShowRunnerOutput].each { |helper| require helper }"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            ruby -I "$ruby_dir" ruby/test/alt_ruby_smoke.rb "$ALT_RUBY_VERSION" --without-rubyinstaller
+          fi
+
+      - name: Upload alternate Ruby package
+        uses: actions/upload-artifact@v7
+        with:
+          name: AltRuby-${{ matrix.platform }}-${{ env.ALT_RUBY_VERSION }}-${{ github.sha }}
+          path: ${{ env.ALT_RUBY_BUILD }}/OpenStudio-*_alt_ruby_${{ env.ALT_RUBY_VERSION }}.tar.gz
+          if-no-files-found: error

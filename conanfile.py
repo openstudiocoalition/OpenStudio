@@ -87,6 +87,14 @@ class OpenStudioBuildRecipe(ConanFile):
         tc.cache_variables["BUILD_TESTING"] = bool(self.options.with_testing)
         tc.cache_variables["BUILD_BENCHMARK"] = bool(self.options.with_benchmark)
 
+        # Ensure cmake finds the conan executable
+        exe_ext = ".exe" if self.settings.os == "Windows" else ""
+        swig_exe = (Path(self.dependencies["swig"].cpp_info.bindir) / f"swig{exe_ext}").as_posix()
+        # CMakePresets.json
+        tc.cache_variables["SWIG_EXECUTABLE"] = swig_exe
+        # conan_toolchain.cmake
+        tc.variables["SWIG_EXECUTABLE"] = swig_exe
+
         tc.cache_variables["CPACK_BINARY_TGZ"] = True
         tc.cache_variables["CPACK_BINARY_IFW"] = False
         tc.cache_variables["CPACK_BINARY_DEB"] = False
